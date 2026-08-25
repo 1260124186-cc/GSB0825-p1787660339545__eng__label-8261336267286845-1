@@ -1,3 +1,6 @@
+# Nginx 配置模板（官方 nginx 镜像启动时用 envsubst 渲染环境变量）
+# ${BACKEND_UPSTREAM_PORT} 由 docker-compose 注入；$uri/$host 等 nginx
+# 变量不在容器环境变量中，envsubst 不会替换它们。
 server {
     listen 80;
     server_name localhost;
@@ -9,7 +12,7 @@ server {
     }
 
     location /api/ {
-        proxy_pass http://backend:5000;
+        proxy_pass http://backend:${BACKEND_UPSTREAM_PORT};
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

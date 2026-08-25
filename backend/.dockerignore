@@ -1,0 +1,42 @@
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+env/
+
+# 测试与开发文件（运行镜像不需要）
+test_*.py
+conftest.py
+requirements-dev.txt
+
+# 本地环境配置与密钥
+.env
+.env.*
+!.env.example
+
+# 运行时数据：本地上传图片、导出结果、临时文件、数据库
+# 容器内通过卷 /app/data 持久化，绝不打入镜像
+uploads/*
+output/*
+tmp/*
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# 版本控制与 IDE
+.git/
+.gitignore
+.idea/
+.vscode/
+.DS_Store
+
+# 文档
+*.md

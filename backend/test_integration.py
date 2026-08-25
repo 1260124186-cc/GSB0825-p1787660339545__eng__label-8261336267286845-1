@@ -327,6 +327,28 @@ class TestDockerDeployment:
         assert os.path.isfile(path)
 
     def test_frontend_nginx_conf_exists(self):
-        """前端 nginx.conf 应存在"""
-        path = os.path.join(self.PROJECT_ROOT, "frontend-admin", "nginx.conf")
+        """前端 Nginx 配置模板应存在（启动时由 envsubst 渲染为 conf）"""
+        path = os.path.join(self.PROJECT_ROOT, "frontend-admin", "nginx.conf.template")
         assert os.path.isfile(path)
+
+    def test_backend_lock_file_exists(self):
+        """运行时依赖锁文件应存在（Docker 用它做可复现安装）"""
+        path = os.path.join(self.PROJECT_ROOT, "backend", "requirements-lock.txt")
+        assert os.path.isfile(path)
+
+    def test_lock_file_has_single_opencv(self):
+        """锁文件中只能有一个提供 cv2 的 OpenCV 包，且必须是 headless 版"""
+        path = os.path.join(self.PROJECT_ROOT, "backend", "requirements-lock.txt")
+        with open(path) as f:
+            lines = [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+        opencv_lines = [ln for ln in lines if ln.lower().startswith("opencv")]
+        assert len(opencv_lines) == 1, f"OpenCV 包不唯一: {opencv_lines}"
+        assert "headless" in opencv_lines[0].lower()
+
+    def test_compose_healthcheck_follows_port_env(self):
+        """compose 健康检查必须跟随容器 PORT 环境变量，不能写死 5000"""
+        path = os.path.join(self.PROJECT_ROOT, "docker-compose.yml")
+        with open(path) as f:
+            content = f.read()
+        assert "healthcheck" in content
+        assert "os.environ" in content or "BACKEND_CONTAINER_PORT" in content

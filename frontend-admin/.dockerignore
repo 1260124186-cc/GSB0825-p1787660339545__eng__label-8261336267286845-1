@@ -1,0 +1,14 @@
+# 示例图片仅供本地手工测试，前端页面不引用，不打入镜像
+img/
+
+# 版本控制与 IDE
+.git/
+.gitignore
+.idea/
+.vscode/
+.DS_Store
+
+# 文档与杂项
+*.md
+Dockerfile
+.dockerignore
