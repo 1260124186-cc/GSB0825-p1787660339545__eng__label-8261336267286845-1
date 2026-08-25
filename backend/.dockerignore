@@ -1,0 +1,48 @@
+# 版本控制
+.git
+.gitignore
+
+# Python 缓存与构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 环境配置（含密钥，严禁打入镜像）
+.env
+.env.*
+!.env.example
+
+# 测试与开发文件（镜像仅需运行时依赖）
+test_*.py
+conftest.py
+requirements-dev.txt
+
+# 运行时数据（上传/导出/数据库，通过卷挂载）
+uploads/*
+output/*
+!uploads/.gitkeep
+!output/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+
+# 日志与临时文件
+*.log
+tmp/
+*.tmp
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

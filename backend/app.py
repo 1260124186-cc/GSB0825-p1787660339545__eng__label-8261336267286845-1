@@ -111,15 +111,62 @@ def image_to_base64(image: np.ndarray) -> str:
         raise RuntimeError(f"图像编码为 base64 失败: {e}")
 
 
+def _check_image_deps() -> tuple[bool, str]:
+    """轻量检查基础图片处理依赖是否可用（不执行人像处理）"""
+    try:
+        import cv2 as _cv2
+        import numpy as _np
+        # 用一张 1x1 图片验证编解码链路可用
+        img = _np.zeros((1, 1, 3), dtype=_np.uint8)
+        ok, _ = _cv2.imencode(".jpg", img)
+        if not ok:
+            return False, "opencv 图像编码不可用"
+        return True, "ok"
+    except Exception as e:
+        return False, f"图片处理依赖异常: {e}"
+
+
+def _check_dir_writable(directory: str) -> tuple[bool, str]:
+    """检查目录是否存在且可写"""
+    try:
+        os.makedirs(directory, exist_ok=True)
+        probe = os.path.join(directory, ".health_probe")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+        return True, "ok"
+    except OSError as e:
+        return False, f"目录不可写: {e}"
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "智能证件照制作系统"})
+    """健康检查：确认服务与基础图片处理依赖正常（不执行完整人像处理）"""
+    checks = {}
+
+    deps_ok, deps_msg = _check_image_deps()
+    checks["image_deps"] = {"ok": deps_ok, "detail": deps_msg}
+
+    for name, directory in (("upload_dir", cfg.UPLOAD_DIR), ("output_dir", cfg.OUTPUT_DIR)):
+        ok, msg = _check_dir_writable(directory)
+        checks[name] = {"ok": ok, "detail": msg}
+
+    all_ok = deps_ok and all(c["ok"] for c in checks.values())
+    status_code = 200 if all_ok else 503
+    if not all_ok:
+        logger.warning("健康检查未通过: %s",
+                       {k: v["detail"] for k, v in checks.items() if not v["ok"]})
+    return jsonify({
+        "status": "ok" if all_ok else "error",
+        "service": "智能证件照制作系统",
+        "checks": checks,
+    }), status_code
 
 
 @app.route("/api/register", methods=["POST"])
 def register():
     """用户注册"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "请提供用户名和密码"}), 400
     username = data.get("username", "")
@@ -133,13 +180,23 @@ def register():
 @app.route("/api/login", methods=["POST"])
 def login():
     """用户登录"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "请提供用户名和密码"}), 400
     username = data.get("username", "")
     password = data.get("password", "")
     result, status = login_user(username, password)
     return jsonify(result), status
+
+
+def _remove_file_quietly(fpath: str):
+    """静默删除文件，失败仅记录日志（不记录文件内容）"""
+    try:
+        if fpath and os.path.exists(fpath):
+            os.remove(fpath)
+            logger.debug("已清理临时文件: %s", fpath)
+    except OSError as e:
+        logger.warning("清理临时文件失败: %s, %s", fpath, e)
 
 
 @app.route("/api/upload", methods=["POST"])
@@ -188,7 +245,13 @@ def upload_photo():
     # 生成 session id
     sid = str(uuid.uuid4())[:8]
     save_path = os.path.join(cfg.UPLOAD_DIR, f"{sid}{ext}")
-    file.save(save_path)
+    try:
+        file.save(save_path)
+    except OSError as e:
+        # 落盘失败（磁盘满/权限等）：清理可能残留的半截文件，返回脱敏错误
+        logger.error("照片保存失败: sid=%s, %s", sid, e, exc_info=True)
+        _remove_file_quietly(save_path)
+        return jsonify({"error": "照片保存失败，请稍后重试"}), 500
     logger.info("照片已保存: sid=%s, path=%s, size=%.1fKB", sid, save_path, file_size / 1024)
 
     # 校验图片尺寸
@@ -214,6 +277,7 @@ def upload_photo():
         success = proc.load_image(save_path)
         if not success:
             logger.warning("无法加载图片: sid=%s, path=%s", sid, save_path)
+            _remove_file_quietly(save_path)
             return jsonify({"error": "无法加载图片，请确认文件为 JPG/PNG/BMP 格式后重试"}), 400
 
         result = {
@@ -245,7 +309,8 @@ def upload_photo():
         return jsonify(result)
     except Exception as e:
         logger.error("处理上传照片时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"处理上传照片时出错: {e}"}), 500
+        _remove_file_quietly(save_path)
+        return jsonify({"error": "处理上传照片时出错，请稍后重试"}), 500
 
 
 @app.route("/api/process", methods=["POST"])
@@ -332,7 +397,7 @@ def process_photo():
         logger.error("执行操作时出错: sid=%s, action=%s, %s", sid, action, e, exc_info=True)
         username = getattr(request, "current_user", "anonymous")
         add_history(sid, username, action, status="error")
-        return jsonify({"error": f"执行操作 '{action}' 时出错: {e}"}), 500
+        return jsonify({"error": f"执行操作 '{action}' 失败，请稍后重试"}), 500
 
 
 @app.route("/api/export", methods=["POST"])
@@ -375,7 +440,7 @@ def export_photo():
                          download_name=f"证件照{ext}")
     except Exception as e:
         logger.error("导出照片时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"导出照片时出错: {e}"}), 500
+        return jsonify({"error": "导出照片时出错，请稍后重试"}), 500
 
 
 @app.route("/api/detect", methods=["POST"])
@@ -426,7 +491,7 @@ def detect_face():
         })
     except Exception as e:
         logger.error("人脸检测可视化时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"人脸检测可视化时出错: {e}"}), 500
+        return jsonify({"error": "人脸检测可视化时出错，请稍后重试"}), 500
 
 
 @app.route("/api/history", methods=["GET"])

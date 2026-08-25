@@ -2,6 +2,8 @@
 
 ## How to Run
 
+### 方式一：Docker 启动（推荐）
+
 ```bash
 # 克隆项目
 git clone <repo-url>
@@ -20,12 +22,78 @@ docker-compose up --build -d
 docker-compose down
 ```
 
+### 方式二：本地启动
+
+要求 Python 3.11（mediapipe 目前不支持更新的 Python 版本）。
+
+```bash
+# 1. 启动后端
+cd backend
+
+# 创建并激活虚拟环境
+python3.11 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+# 安装依赖（含测试依赖）
+pip install -r requirements-dev.txt
+
+# 开发模式启动（默认监听 0.0.0.0:5000，可用 PORT 环境变量调整）
+APP_ENV=development python app.py
+```
+
+```bash
+# 2. 启动前端（另开一个终端）
+cd frontend-admin
+
+# 将 API 基址指向本地后端：编辑 config.js，改为
+#   window.IDPHOTO_API_BASE = 'http://localhost:5000';
+
+# 用任意静态服务器托管前端，例如
+python3 -m http.server 8080
+
+# 浏览器打开 http://localhost:8080
+```
+
+> 前端默认按同源方式访问 `/api`（Docker 部署时由 Nginx 反向代理）。
+> 本地开发时前端静态服务与后端端口不同，必须通过 `frontend-admin/config.js`
+> 将 `window.IDPHOTO_API_BASE` 指向后端地址（后端已开启 CORS，无需额外配置）。
+
+### 最小验证流程
+
+服务启动后，按以下步骤确认系统可用（Docker 部署经 nginx 代理用 8081 端口；
+本地启动时将下文中的 `http://localhost:8081` 替换为后端地址 `http://localhost:5000`）：
+
+```bash
+# 1. 健康检查
+curl http://localhost:8081/api/health
+# 期望返回 200，且 checks 中各项均为 ok：
+# {"status": "ok", "service": "智能证件照制作系统",
+#  "checks": {"image_deps": {"ok": true, ...}, "upload_dir": {...}, "output_dir": {...}}}
+
+# 2. 注册并登录获取 token
+curl -X POST http://localhost:8081/api/register \
+  -H "Content-Type: application/json" \
+  -d '{"username": "demo", "password": "demo123456"}'
+TOKEN=$(curl -s -X POST http://localhost:8081/api/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "demo", "password": "demo123456"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
+
+# 3. 上传一张测试照片（可使用 frontend-admin/img/person.jpeg）
+curl -X POST http://localhost:8081/api/upload \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@frontend-admin/img/person.jpeg"
+# 期望返回 session_id、has_face、preview 等字段
+```
+
+也可以直接打开前端页面（Docker 为 `http://localhost:8081`，本地为 `http://localhost:8080`），
+注册账号后上传照片，依次点击"一键处理"和"导出证件照"完成端到端验证。
+
 ## Services
 
 | 服务 | 说明 | 端口 |
 |------|------|------|
-| frontend-admin | Nginx 静态前端 | 8081 (对外) |
-| backend | Flask + AI 引擎 API | 5000 (内部) |
+| frontend-admin | Nginx 静态前端 | 8081 (对外，可用 FRONTEND_PORT 调整) |
+| backend | Flask + AI 引擎 API | 5000 (内部，可用 BACKEND_PORT 调整) |
 
 ## 测试账号
 
@@ -72,24 +140,29 @@ label-00255/
 ├── .github/workflows/ci.yml    # CI 持续集成配置
 ├── backend/                    # 后端服务
 │   ├── Dockerfile              # 后端容器构建
-│   ├── requirements.txt        # Python 依赖
+│   ├── .dockerignore           # 后端镜像构建排除规则
+│   ├── requirements.txt        # Python 运行时依赖（锁定版本）
+│   ├── requirements-dev.txt    # 开发/测试依赖（含运行时依赖）
 │   ├── config.py               # 配置管理模块
 │   ├── .env.example            # 环境变量示例
 │   ├── auth.py                 # 用户认证模块（JWT + bcrypt）
 │   ├── models.py               # 用户数据模型（SQLite）
 │   ├── app.py                  # Flask Web API
 │   ├── ai_engine.py            # 核心 AI 算法模块
+│   ├── conftest.py             # pytest 全局配置（会话清理）
 │   ├── test_ai_engine.py       # AI 算法模块单元测试
 │   ├── test_app.py             # Flask API 接口单元测试
 │   ├── test_auth.py            # 用户认证模块测试
 │   ├── test_persistence.py     # 数据持久化与历史记录测试
 │   ├── test_integration.py     # 集成测试
-│   ├── uploads/                # 上传文件目录
-│   └── output/                 # 导出文件目录
+│   ├── uploads/                # 上传文件目录（运行时生成，不进入镜像）
+│   └── output/                 # 导出文件目录（运行时生成，不进入镜像）
 └── frontend-admin/             # 前端服务
     ├── Dockerfile              # 前端容器构建
-    ├── nginx.conf              # Nginx 配置（含反向代理）
+    ├── .dockerignore           # 前端镜像构建排除规则
+    ├── nginx.conf.template     # Nginx 配置模板（启动时 envsubst 注入后端上游地址）
     ├── index.html              # Web 界面
+    ├── config.js               # 前端 API 基址配置（本地开发指向后端地址）
     └── img/                    # 测试图片目录
         ├── person.jpeg         # 测试图片1
         └── person1.webp        # 测试图片2
@@ -102,11 +175,11 @@ label-00255/
 ```bash
 cd backend
 
-# 安装依赖
-pip install -r requirements.txt
+# 安装依赖（含测试依赖）
+pip install -r requirements-dev.txt
 
 # 运行全部测试
-pytest -v
+APP_ENV=testing pytest -v
 
 # 仅运行单元测试
 pytest test_ai_engine.py test_app.py -v
@@ -118,12 +191,17 @@ pytest test_integration.py -v
 pytest --cov=. --cov-report=term-missing --cov-report=html -v
 ```
 
+> **测试与本地数据完全隔离**：`conftest.py` 在导入应用前将数据库
+> （`DB_PATH`）与上传/导出目录（`UPLOAD_DIR`/`OUTPUT_DIR`）重定向到
+> 独立临时目录，测试不会删除或污染 `backend/users.db`、`backend/uploads/`
+> 等本地开发数据，可放心随时运行。
+
 #### 测试文件说明
 
 | 文件 | 类型 | 用例数 | 说明 |
 |------|------|--------|------|
 | test_ai_engine.py | 单元测试 | 38 | 覆盖 FaceDetector、BackgroundReplacer、GlassesRemover、ImageEnhancer、IDPhotoProcessor |
-| test_app.py | 单元测试 | 27 | 覆盖所有 API 接口的参数校验、正常/异常响应 |
+| test_app.py | 单元测试 | 34 | 覆盖所有 API 接口的参数校验、正常/异常响应、健康检查、基础图片处理流程、上传异常清理与脱敏、存储隔离守卫 |
 | test_auth.py | 单元测试 | 25 | 覆盖注册/登录/认证中间件/完整认证流程 |
 | test_persistence.py | 单元+集成 | 28 | 覆盖数据模型CRUD/会话持久化/历史记录API/用户隔离 |
 | test_integration.py | 集成测试 | 28 | 覆盖完整业务流程、多会话隔离、参数化测试、Docker 部署验证 |
@@ -166,8 +244,15 @@ APP_ENV=production gunicorn app:app
 |--------|--------|------|
 | APP_ENV | production | 运行环境: development / testing / production |
 | HOST | 0.0.0.0 | 服务监听地址 |
-| PORT | 5000 | 服务监听端口 |
+| PORT | 5000 | 后端服务监听端口（本地启动/独立容器；Compose 部署中由 BACKEND_PORT 统一注入） |
+| FRONTEND_PORT | 8081 | 前端对外访问端口（仅 docker-compose 使用） |
+| BACKEND_PORT | 5000 | Compose 内部后端端口，同时注入后端监听端口与前端 Nginx 代理上游（仅 docker-compose 使用） |
+| BACKEND_HOST | backend | Nginx 代理的后端主机名（仅 docker-compose 使用，一般无需修改） |
+| SECRET_KEY | (内置默认值) | Flask 会话密钥，生产环境务必修改 |
 | LOG_LEVEL | INFO | 日志级别: DEBUG / INFO / WARNING / ERROR |
+| UPLOAD_DIR | backend/uploads | 上传文件临时目录（Docker 中为 /app/uploads，挂载卷持久化） |
+| OUTPUT_DIR | backend/output | 导出文件目录（Docker 中为 /app/output，挂载卷持久化） |
+| DB_PATH | backend/users.db | SQLite 数据库路径（Docker 中默认 /app/data/users.db，挂载卷持久化） |
 | MAX_FILE_SIZE | 10485760 | 最大上传文件大小（字节），默认 10MB |
 | MIN_IMAGE_SIZE | 100 | 最小图片尺寸（像素） |
 | MAX_IMAGE_SIZE | 8000 | 最大图片尺寸（像素） |
@@ -180,6 +265,9 @@ APP_ENV=production gunicorn app:app
 | ENHANCE_BRIGHTNESS | 3 | 亮度调整值 |
 | ENHANCE_CONTRAST | 1.02 | 对比度调整系数 |
 | EXPORT_JPEG_QUALITY | 95 | JPEG 导出质量 |
+| GUNICORN_WORKERS | 1 | Gunicorn worker 数（仅 Dockerfile CMD 使用） |
+| GUNICORN_THREADS | 4 | Gunicorn 每 worker 线程数（仅 Dockerfile CMD 使用） |
+| GUNICORN_TIMEOUT | 120 | Gunicorn 请求超时秒数（仅 Dockerfile CMD 使用） |
 
 #### Docker 部署配置
 
@@ -208,12 +296,23 @@ docker-compose up --build -d
 
 #### GET /api/health
 
-健康检查（无需认证）。
+健康检查（无需认证）。轻量检查基础图片处理依赖（OpenCV/Numpy 编解码链路）
+与上传/导出目录可写性，**不会执行完整人像处理**，可用于容器探活与部署验证。
 
-响应示例:
+正常响应 (200):
 ```json
-{"status": "ok", "service": "智能证件照制作系统"}
+{
+  "status": "ok",
+  "service": "智能证件照制作系统",
+  "checks": {
+    "image_deps": {"ok": true, "detail": "ok"},
+    "upload_dir": {"ok": true, "detail": "ok"},
+    "output_dir": {"ok": true, "detail": "ok"}
+  }
+}
 ```
+
+任一项检查失败时返回 503，`status` 为 `error`，对应检查项的 `detail` 包含失败原因。
 
 #### POST /api/register
 

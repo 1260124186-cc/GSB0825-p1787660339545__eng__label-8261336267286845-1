@@ -71,6 +71,21 @@ class TestHealth:
         data = res.get_json()
         assert data["status"] == "ok"
 
+    def test_health_checks_dependencies(self, client):
+        """健康检查应包含基础图片处理依赖与目录可写检查"""
+        res = client.get("/api/health")
+        assert res.status_code == 200
+        data = res.get_json()
+        assert "checks" in data
+        for name in ("image_deps", "upload_dir", "output_dir"):
+            assert name in data["checks"]
+            assert data["checks"][name]["ok"] is True
+
+    def test_health_no_auth_required(self, client):
+        """健康检查无需认证即可访问"""
+        res = client.get("/api/health")
+        assert res.status_code != 401
+
 
 # ============ /api/upload ============
 
@@ -290,3 +305,145 @@ class TestDetect:
                           headers=auth_header(token))
         # 模拟图片不一定能检测到人脸
         assert res.status_code in (200, 400)
+
+
+# ============ 基础图片处理流程 ============
+
+class TestBasicFlow:
+    """覆盖一条最小完整流程：上传 → 背景替换 → 导出"""
+
+    def test_upload_process_export_flow(self, client, token):
+        # 1. 上传照片
+        res = client.post("/api/upload",
+                          data={"file": (io.BytesIO(make_test_image_bytes()), "flow.jpg")},
+                          content_type="multipart/form-data",
+                          headers=auth_header(token))
+        assert res.status_code == 200
+        upload_data = res.get_json()
+        assert "session_id" in upload_data
+        assert "preview" in upload_data
+        sid = upload_data["session_id"]
+
+        # 2. 替换背景
+        res = client.post("/api/process", json={
+            "session_id": sid, "action": "replace_background", "bg_color": "蓝底"
+        }, headers=auth_header(token))
+        assert res.status_code == 200
+        assert "preview" in res.get_json()
+
+        # 3. 导出证件照
+        res = client.post("/api/export", json={"session_id": sid, "format": "jpg"},
+                          headers=auth_header(token))
+        assert res.status_code == 200
+        assert len(res.data) > 0
+        # 导出内容应为合法 JPEG（magic bytes）
+        assert res.data[:2] == b"\xff\xd8"
+
+    def test_failed_upload_leaves_no_files(self, client, token):
+        """上传校验失败后不应在 uploads 目录遗留临时文件"""
+        from config import get_config
+        upload_dir = get_config().UPLOAD_DIR
+        before = set(os.listdir(upload_dir))
+
+        # 构造尺寸过小的图片（小于 MIN_IMAGE_SIZE）
+        res = client.post("/api/upload",
+                          data={"file": (io.BytesIO(make_test_image_bytes(50, 50)), "tiny.jpg")},
+                          content_type="multipart/form-data",
+                          headers=auth_header(token))
+        assert res.status_code == 400
+
+        after = set(os.listdir(upload_dir))
+        assert before == after, f"上传失败后遗留临时文件: {after - before}"
+
+
+# ============ 上传异常清理与脱敏 ============
+
+class TestUploadRobustness:
+    """覆盖落盘失败、图片解析失败、处理异常三类场景的清理与脱敏报错"""
+
+    def _upload_dir(self):
+        from config import get_config
+        return get_config().UPLOAD_DIR
+
+    def test_save_failure_clear_error_and_no_leftover(self, client, token, monkeypatch):
+        """落盘失败应返回清晰 500，不泄露内部细节，不遗留半截文件"""
+        def fail_save(self, dst, *args, **kwargs):
+            # 模拟写入半截后失败（如磁盘满）
+            with open(dst, "wb") as f:
+                f.write(b"partial")
+            raise OSError("No space left on device: /private/internal/path")
+
+        monkeypatch.setattr("werkzeug.datastructures.FileStorage.save", fail_save)
+        before = set(os.listdir(self._upload_dir()))
+
+        res = client.post("/api/upload",
+                          data={"file": (io.BytesIO(make_test_image_bytes()), "x.jpg")},
+                          content_type="multipart/form-data",
+                          headers=auth_header(token))
+        assert res.status_code == 500
+        error = res.get_json()["error"]
+        assert error == "照片保存失败，请稍后重试"
+        # 脱敏：响应不得包含内部异常细节/路径
+        assert "No space left" not in error
+        assert "/private" not in error
+        # 兜底清理：半截文件不得残留
+        assert before == set(os.listdir(self._upload_dir()))
+
+    def test_corrupt_image_parse_failure_cleanup(self, client, token):
+        """魔数合法但内容损坏的图片：解析失败返回 400 并清理已保存文件"""
+        before = set(os.listdir(self._upload_dir()))
+        corrupt = b"\xff\xd8\xff" + b"\x00" * 256  # JPEG 魔数 + 损坏内容
+        res = client.post("/api/upload",
+                          data={"file": (io.BytesIO(corrupt), "broken.jpg")},
+                          content_type="multipart/form-data",
+                          headers=auth_header(token))
+        assert res.status_code == 400
+        assert "无法解析图片内容" in res.get_json()["error"]
+        assert before == set(os.listdir(self._upload_dir()))
+
+    def test_processing_exception_cleanup_and_desensitized(self, client, token, monkeypatch):
+        """AI 处理异常应返回脱敏 500 并清理已保存的上传文件"""
+        import app as app_module
+
+        class FailingProcessor:
+            def load_image(self, path):
+                raise RuntimeError("sensitive internal detail: /private/model/path")
+
+        monkeypatch.setattr(app_module, "IDPhotoProcessor", FailingProcessor)
+        before = set(os.listdir(self._upload_dir()))
+
+        res = client.post("/api/upload",
+                          data={"file": (io.BytesIO(make_test_image_bytes()), "x.jpg")},
+                          content_type="multipart/form-data",
+                          headers=auth_header(token))
+        assert res.status_code == 500
+        error = res.get_json()["error"]
+        assert error == "处理上传照片时出错，请稍后重试"
+        # 脱敏：响应不得包含内部异常细节/路径
+        assert "sensitive" not in error
+        assert "/private" not in error
+        assert before == set(os.listdir(self._upload_dir()))
+
+
+# ============ 测试存储隔离守卫 ============
+
+class TestStorageIsolation:
+    """确认测试使用独立临时数据库与图片目录，不会触碰本地开发数据"""
+
+    def test_paths_redirected_to_temp(self):
+        from conftest import TEST_ROOT
+        from models import DB_PATH
+        from config import get_config
+
+        backend_dir = os.path.dirname(os.path.abspath(__file__))
+        cfg = get_config()
+
+        # 数据库与图片目录均位于 conftest 创建的临时根目录下
+        assert os.path.realpath(DB_PATH).startswith(os.path.realpath(TEST_ROOT))
+        assert os.path.realpath(cfg.UPLOAD_DIR).startswith(os.path.realpath(TEST_ROOT))
+        assert os.path.realpath(cfg.OUTPUT_DIR).startswith(os.path.realpath(TEST_ROOT))
+
+        # 显式排除本地开发默认路径
+        assert os.path.realpath(DB_PATH) != os.path.join(backend_dir, "users.db")
+        assert not os.path.realpath(cfg.UPLOAD_DIR).startswith(backend_dir)
+        assert not os.path.realpath(cfg.OUTPUT_DIR).startswith(backend_dir)
