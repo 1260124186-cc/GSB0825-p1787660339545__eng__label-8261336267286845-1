@@ -47,6 +47,13 @@ yarn-error.log*
 # Logs
 *.log
 
+# 测试与覆盖率产物
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 # 旧文件（根目录遗留）
 /ai_engine.py
 /gui.py

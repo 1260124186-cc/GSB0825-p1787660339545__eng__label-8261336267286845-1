@@ -1,0 +1,56 @@
+# Docker 构建忽略清单（backend 构建上下文）
+# 目的：避免把本地缓存、测试文件、临时上传/导出图片、数据库等打进镜像，
+# 保持镜像精简、可复现，并防止把用户数据带入镜像。
+
+# Python 缓存与构建产物
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+dist/
+build/
+*.whl
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 环境变量文件（含机密，不应进镜像）
+.env
+.env.*
+!.env.example
+
+# 测试与覆盖率产物（测试依赖不进运行镜像）
+test_*.py
+*_test.py
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+requirements-dev.txt
+
+# 运行期临时数据：上传图片、导出结果、数据库
+uploads/
+output/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# 日志
+*.log
+
+# 版本控制
+.git/
+.gitignore

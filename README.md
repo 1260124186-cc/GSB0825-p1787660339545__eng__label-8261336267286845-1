@@ -1,31 +1,122 @@
 # 智能证件照制作系统
 
-## How to Run
+基于 OpenCV + MediaPipe 的智能证件照制作系统，提供完整的 Web 界面操作流程。
+后端为 Flask + AI 引擎 API，前端为 Nginx 静态页面。
+
+## 快速开始（交接必读）
+
+新同学拿到代码后，任选下面两种方式之一即可在干净环境启动服务。
+
+### 方式一：Docker 启动（推荐，一键部署）
+
+前置要求：已安装 Docker 与 Docker Compose。
 
 ```bash
-# 克隆项目
 git clone <repo-url>
-cd label-00255
+cd Poseidon
 
-# 一键启动（需要 Docker 和 Docker Compose）
-docker-compose up --build -d
+# （可选）复制环境变量示例并按需修改
+cp backend/.env.example .env
 
-# 访问前端界面
-# 浏览器打开 http://localhost:8081
+# 构建并后台启动
+docker compose up --build -d
+
+# 查看容器与健康状态（backend 应显示 healthy）
+docker compose ps
+
+# 浏览器打开前端界面
+# http://localhost:8081
 ```
 
 停止服务：
 
 ```bash
-docker-compose down
+docker compose down
+```
+
+> 前端对外端口默认 `8081`，可通过环境变量 `FRONTEND_PORT` 修改。
+> 后端不直接对外暴露，由前端 Nginx 反向代理 `/api/`。
+> 修改后端 `PORT` 时，前端代理目标会通过 `docker compose` 自动同步（无需手改 nginx 配置）。
+
+### 方式二：本地启动（用于开发调试）
+
+前置要求：Python **3.11+**（代码使用了 `X | None` 类型注解，需 3.10 及以上）。
+
+```bash
+cd backend
+
+# 1. 创建并激活虚拟环境
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+# 2. 安装运行依赖（仅服务运行所需）
+pip install -r requirements.txt
+
+# 3. 启动服务（开发模式，自动加载 DEBUG 日志）
+APP_ENV=development python app.py
+
+# 生产方式本地启动（可选）
+# APP_ENV=production gunicorn --bind 0.0.0.0:5000 app:app
+```
+
+服务启动后监听 `http://localhost:5000`（可用 `PORT` 环境变量修改）。
+
+## 最小验证流程
+
+无论哪种启动方式，都可用下面命令确认服务与基础图片处理依赖正常：
+
+```bash
+# 健康检查：返回 {"status":"ok","checks":{"image_stack":"ok"},...} 即正常
+curl http://localhost:5000/api/health     # 本地启动
+curl http://localhost:8081/api/health     # Docker 启动（经前端代理）
+```
+
+健康检查为**轻量探针**：仅验证服务存活及 numpy/OpenCV 编解码链路可用，
+**不会执行完整人像处理**（不加载模型、不做人脸检测/背景替换）。
+依赖异常时返回 HTTP 503，`status` 为 `degraded`。
+
+完整业务链路的最小验证（注册 → 登录 → 上传 → 处理 → 导出）已由自动化冒烟测试
+`backend/test_smoke.py` 覆盖，见下方「运行测试」。
+
+## 依赖管理
+
+| 文件 | 用途 |
+|------|------|
+| `backend/requirements.txt` | **运行依赖**：服务运行所必需，版本已用 `==` 锁定，Docker 镜像只安装这部分 |
+| `backend/requirements-dev.txt` | **开发/测试依赖**：包含运行依赖 + pytest/coverage，本地开发与 CI 使用 |
+
+```bash
+# 仅运行服务
+pip install -r backend/requirements.txt
+
+# 开发 + 测试
+pip install -r backend/requirements-dev.txt
+```
+
+## 运行测试
+
+```bash
+cd backend
+
+# 安装开发测试依赖
+pip install -r requirements-dev.txt
+
+# 运行全部测试（推荐用 testing 环境：会话上限小、日志安静）
+APP_ENV=testing pytest -v
+
+# 仅运行工程化冒烟测试（健康检查 + 一条基础图片处理流程）
+APP_ENV=testing pytest test_smoke.py -v
+
+# 生成覆盖率报告
+APP_ENV=testing pytest --cov=. --cov-report=term-missing -v
 ```
 
 ## Services
 
 | 服务 | 说明 | 端口 |
 |------|------|------|
-| frontend-admin | Nginx 静态前端 | 8081 (对外) |
-| backend | Flask + AI 引擎 API | 5000 (内部) |
+| frontend-admin | Nginx 静态前端 + `/api` 反向代理 | 8081 (对外，可配) |
+| backend | Flask + AI 引擎 API | 5000 (容器内部) |
 
 ## 测试账号
 
@@ -67,14 +158,16 @@ docker-compose down
 
 ```
 label-00255/
-├── docker-compose.yml          # Docker 编排配置
+├── docker-compose.yml          # Docker 编排配置（含 backend 健康检查依赖）
 ├── README.md                   # 项目说明
-├── .github/workflows/ci.yml    # CI 持续集成配置
 ├── backend/                    # 后端服务
-│   ├── Dockerfile              # 后端容器构建
-│   ├── requirements.txt        # Python 依赖
-│   ├── config.py               # 配置管理模块
+│   ├── Dockerfile              # 后端容器构建（非 root + HEALTHCHECK + tini）
+│   ├── .dockerignore           # 构建忽略（排除缓存/测试/临时图片/db）
+│   ├── requirements.txt        # 运行依赖（锁定版本）
+│   ├── requirements-dev.txt    # 开发/测试依赖（含 pytest）
+│   ├── config.py               # 配置管理模块（环境变量覆盖）
 │   ├── .env.example            # 环境变量示例
+│   ├── conftest.py             # pytest 全局夹具（隔离会话状态）
 │   ├── auth.py                 # 用户认证模块（JWT + bcrypt）
 │   ├── models.py               # 用户数据模型（SQLite）
 │   ├── app.py                  # Flask Web API
@@ -84,11 +177,12 @@ label-00255/
 │   ├── test_auth.py            # 用户认证模块测试
 │   ├── test_persistence.py     # 数据持久化与历史记录测试
 │   ├── test_integration.py     # 集成测试
-│   ├── uploads/                # 上传文件目录
-│   └── output/                 # 导出文件目录
+│   ├── test_smoke.py           # 工程化冒烟测试（健康检查 + 基础流程）
+│   ├── uploads/                # 上传临时目录
+│   └── output/                 # 导出临时目录
 └── frontend-admin/             # 前端服务
     ├── Dockerfile              # 前端容器构建
-    ├── nginx.conf              # Nginx 配置（含反向代理）
+    ├── nginx.conf.template     # Nginx 配置模板（代理端口经 envsubst 与后端 PORT 同步）
     ├── index.html              # Web 界面
     └── img/                    # 测试图片目录
         ├── person.jpeg         # 测试图片1
@@ -99,23 +193,22 @@ label-00255/
 
 #### 运行测试
 
+详见文首「运行测试」章节。常用命令：
+
 ```bash
 cd backend
+pip install -r requirements-dev.txt
 
-# 安装依赖
-pip install -r requirements.txt
+# 全部测试（testing 环境）
+APP_ENV=testing pytest -v
 
-# 运行全部测试
-pytest -v
+# 分模块
+APP_ENV=testing pytest test_ai_engine.py test_app.py -v   # 单元
+APP_ENV=testing pytest test_integration.py -v             # 集成
+APP_ENV=testing pytest test_smoke.py -v                   # 冒烟
 
-# 仅运行单元测试
-pytest test_ai_engine.py test_app.py -v
-
-# 仅运行集成测试
-pytest test_integration.py -v
-
-# 运行测试并生成覆盖率报告
-pytest --cov=. --cov-report=term-missing --cov-report=html -v
+# 覆盖率报告
+APP_ENV=testing pytest --cov=. --cov-report=term-missing --cov-report=html -v
 ```
 
 #### 测试文件说明
@@ -127,19 +220,16 @@ pytest --cov=. --cov-report=term-missing --cov-report=html -v
 | test_auth.py | 单元测试 | 25 | 覆盖注册/登录/认证中间件/完整认证流程 |
 | test_persistence.py | 单元+集成 | 28 | 覆盖数据模型CRUD/会话持久化/历史记录API/用户隔离 |
 | test_integration.py | 集成测试 | 28 | 覆盖完整业务流程、多会话隔离、参数化测试、Docker 部署验证 |
+| test_smoke.py | 冒烟测试 | 5 | 工程化冒烟：健康检查(含轻量依赖探针) + 一条基础图片处理流程 + 失败清理临时文件 |
 
-#### 覆盖率要求
+#### 覆盖率参考
 
 - 核心算法模块 (`ai_engine.py`)：≥ 70%
 - API 接口 (`app.py`)：≥ 80%
 - 整体项目：≥ 60%
 
-#### 持续集成
-
-项目配置了 GitHub Actions CI，每次 push 和 PR 自动运行：
-1. 安装 Python 3.11 和系统依赖
-2. 执行全部测试用例
-3. 生成覆盖率报告并检查是否达标（整体 ≥ 60%）
+> 如需接入持续集成，可在 `.github/workflows/` 下添加工作流：安装 Python 3.11
+> 与系统依赖 → `pip install -r backend/requirements-dev.txt` → `APP_ENV=testing pytest`。
 
 ### 配置管理
 
@@ -166,8 +256,10 @@ APP_ENV=production gunicorn app:app
 |--------|--------|------|
 | APP_ENV | production | 运行环境: development / testing / production |
 | HOST | 0.0.0.0 | 服务监听地址 |
-| PORT | 5000 | 服务监听端口 |
+| PORT | 5000 | 服务监听端口（Docker 下前端代理会自动同步该端口） |
 | LOG_LEVEL | INFO | 日志级别: DEBUG / INFO / WARNING / ERROR |
+| UPLOAD_DIR | backend/uploads | 上传原图临时目录（容器内默认 /app/uploads） |
+| OUTPUT_DIR | backend/output | 导出结果临时目录（容器内默认 /app/output） |
 | MAX_FILE_SIZE | 10485760 | 最大上传文件大小（字节），默认 10MB |
 | MIN_IMAGE_SIZE | 100 | 最小图片尺寸（像素） |
 | MAX_IMAGE_SIZE | 8000 | 最大图片尺寸（像素） |
@@ -180,6 +272,10 @@ APP_ENV=production gunicorn app:app
 | ENHANCE_BRIGHTNESS | 3 | 亮度调整值 |
 | ENHANCE_CONTRAST | 1.02 | 对比度调整系数 |
 | EXPORT_JPEG_QUALITY | 95 | JPEG 导出质量 |
+| GUNICORN_WORKERS | 1 | Gunicorn 工作进程数（仅容器/生产生效） |
+| GUNICORN_THREADS | 4 | 每进程线程数（仅容器/生产生效） |
+| GUNICORN_TIMEOUT | 120 | 请求超时（秒，仅容器/生产生效） |
+| FRONTEND_PORT | 8081 | 前端对外映射端口（docker-compose） |
 
 #### Docker 部署配置
 
@@ -190,8 +286,13 @@ APP_ENV=production gunicorn app:app
 cp backend/.env.example .env
 
 # 修改后启动
-docker-compose up --build -d
+docker compose up --build -d
 ```
+
+后端容器已内置 `HEALTHCHECK`，调用轻量 `/api/health`；前端服务通过
+`depends_on: condition: service_healthy` 等待后端健康后再启动。
+镜像构建以非 root 用户运行，并通过 `.dockerignore` 排除本地缓存、测试文件、
+临时上传/导出图片与数据库，避免把用户数据或无关文件打进镜像。
 
 ### AI 算法说明
 
@@ -208,11 +309,17 @@ docker-compose up --build -d
 
 #### GET /api/health
 
-健康检查（无需认证）。
+轻量健康检查（无需认证）。验证服务存活及基础图片处理依赖（numpy + OpenCV 编解码）
+是否可用，**不执行完整人像处理**。依赖正常返回 200，异常返回 503。
 
-响应示例:
+正常响应 (200):
 ```json
-{"status": "ok", "service": "智能证件照制作系统"}
+{"status": "ok", "service": "智能证件照制作系统", "checks": {"image_stack": "ok"}}
+```
+
+依赖异常响应 (503):
+```json
+{"status": "degraded", "service": "智能证件照制作系统", "checks": {"image_stack": "error", "image_stack_detail": "..."}}
 ```
 
 #### POST /api/register
