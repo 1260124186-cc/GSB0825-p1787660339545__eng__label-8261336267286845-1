@@ -280,8 +280,9 @@
         </div>
     </div>
 
+    <script src="config.js"></script>
     <script>
-        const API = '';
+        const API = window.IDPHOTO_API_BASE || '';
         let sessionId = null;
         let modalResolve = null;
         let authToken = localStorage.getItem('idphoto_token') || null;

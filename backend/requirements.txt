@@ -1,5 +1,6 @@
-# 智能证件照制作系统 - Python 依赖
+# 智能证件照制作系统 - Python 运行时依赖
 # 使用 == 锁定精确版本，确保不同环境行为一致
+# 开发/测试依赖请见 requirements-dev.txt
 
 # Web 框架
 flask==3.1.0
@@ -16,7 +17,3 @@ mediapipe==0.10.18
 # 用户认证
 PyJWT==2.10.1
 bcrypt==4.2.1
-
-# 测试
-pytest==8.3.4
-pytest-cov==6.0.0

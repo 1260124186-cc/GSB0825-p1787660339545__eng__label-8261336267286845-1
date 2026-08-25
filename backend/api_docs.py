@@ -10,11 +10,19 @@ API_DOCS = {
     "health": {
         "path": "/api/health",
         "method": "GET",
-        "description": "健康检查",
+        "description": "健康检查：轻量检查基础图片处理依赖与目录可写性，不执行人像处理",
         "request": None,
         "response_200": {
             "status": "ok",
-            "service": "智能证件照制作系统"
+            "service": "智能证件照制作系统",
+            "checks": {
+                "image_deps": {"ok": True, "detail": "ok"},
+                "upload_dir": {"ok": True, "detail": "ok"},
+                "output_dir": {"ok": True, "detail": "ok"},
+            },
+        },
+        "errors": {
+            503: ["任一检查项失败（status=error，detail 含失败原因）"],
         },
     },
     "upload": {

@@ -1,0 +1,18 @@
+# 版本控制
+.git
+.gitignore
+
+# 文档与配置
+Dockerfile
+.dockerignore
+*.md
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+tmp/

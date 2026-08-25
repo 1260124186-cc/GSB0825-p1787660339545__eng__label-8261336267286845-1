@@ -327,6 +327,10 @@ class TestDockerDeployment:
         assert os.path.isfile(path)
 
     def test_frontend_nginx_conf_exists(self):
-        """前端 nginx.conf 应存在"""
-        path = os.path.join(self.PROJECT_ROOT, "frontend-admin", "nginx.conf")
+        """前端 nginx.conf.template 应存在，且代理上游通过环境变量注入"""
+        path = os.path.join(self.PROJECT_ROOT, "frontend-admin", "nginx.conf.template")
         assert os.path.isfile(path)
+        with open(path) as f:
+            content = f.read()
+        assert "${BACKEND_HOST}" in content
+        assert "${BACKEND_PORT}" in content
