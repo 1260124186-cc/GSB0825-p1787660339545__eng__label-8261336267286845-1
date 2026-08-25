@@ -1,6 +1,9 @@
 """
 智能证件照制作系统 - 配置管理模块
 支持通过环境变量覆盖默认配置，适配开发/测试/生产环境
+
+所有可配置项均提供合理默认值，本地开发无需任何环境变量即可启动；
+Docker / 生产环境通过环境变量注入（见 .env.example）。
 """
 
 import os
@@ -14,8 +17,15 @@ class BaseConfig:
 
     # 文件存储
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+    # 上传原图保存目录（会话期间保留，过期后自动清理）
     UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(BASE_DIR, "uploads"))
+    # 导出结果长期目录（当前导出走 TMP_DIR 临时文件，此目录保留用于兼容/排查）
     OUTPUT_DIR = os.getenv("OUTPUT_DIR", os.path.join(BASE_DIR, "output"))
+    # 临时文件目录（导出下载的暂存文件，响应结束后立即删除）
+    TMP_DIR = os.getenv("TMP_DIR", os.path.join(BASE_DIR, "tmp"))
+
+    # SQLite 数据库文件路径
+    DB_PATH = os.getenv("DB_PATH", os.path.join(BASE_DIR, "users.db"))
 
     # 上传限制
     MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE", 10 * 1024 * 1024))  # 10MB

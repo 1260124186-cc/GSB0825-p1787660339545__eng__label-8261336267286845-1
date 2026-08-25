@@ -1,22 +1,32 @@
-# 智能证件照制作系统 - Python 依赖
-# 使用 == 锁定精确版本，确保不同环境行为一致
+# 智能证件照制作系统 - 运行时依赖（直接依赖清单）
+# 使用 == 锁定精确版本，确保不同机器 / Docker 镜像行为一致。
+# 开发与测试依赖（pytest 等）见 requirements-dev.txt。
+# 需要 Python >= 3.10（代码使用 PEP 604 类型注解）。
+#
+# 重要：OpenCV 只能由「一个」发行包提供。mediapipe 的依赖元数据声明了
+# opencv-contrib-python（GUI 版），直接 `pip install -r requirements.txt`
+# 会同时装入 GUI 版与下面的 headless 版，二者互相覆盖 cv2 文件，属于
+# OpenCV 官方明确不支持的组合。要得到与生产一致的唯一 headless 环境，
+# 请使用锁文件安装（Dockerfile 正是这样做的）：
+#
+#     pip install --no-deps -r requirements-lock.txt
+#     pip install -r requirements-dev.txt      # 仅开发/测试时
+#
+# 本文件用于声明依赖来源与版本，日常服务器部署请优先用 requirements-lock.txt。
 
-# Web 框架
+# Web 框架与 WSGI 服务器
 flask==3.1.0
 flask-cors==5.0.1
 gunicorn==23.0.0
 
-# 图像处理（headless 版本，无 GUI 依赖，适合 Docker）
-opencv-python-headless==4.10.0.84
+# 图像处理：唯一允许提供 cv2 的包（contrib 的 headless 版，无 GUI 依赖，
+# 是 opencv-python-headless 的超集，满足 mediapipe 对 contrib 模块的需求）
+opencv-contrib-python-headless==4.10.0.84
 numpy==1.26.4
 
-# AI 人脸检测 / 人像分割
+# AI 人脸检测 / 人像分割（其声明的 opencv-contrib-python 依赖由锁文件统一处理为 headless 版）
 mediapipe==0.10.18
 
 # 用户认证
 PyJWT==2.10.1
 bcrypt==4.2.1
-
-# 测试
-pytest==8.3.4
-pytest-cov==6.0.0

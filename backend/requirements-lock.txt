@@ -1,0 +1,40 @@
+# 运行时依赖完整锁版本（由 pip freeze 生成，含全部传递依赖）。
+# 干净环境安装方式（Dockerfile 同款）：pip install --no-deps -r requirements-lock.txt
+# --no-deps 可避免 mediapipe 元数据再次拉取 GUI 版 opencv-contrib-python。
+absl-py==2.5.0
+attrs==26.1.0
+bcrypt==4.2.1
+blinker==1.9.0
+cffi==2.1.1
+click==8.4.2
+contourpy==1.3.3
+cycler==0.12.1
+Flask==3.1.0
+flask-cors==5.0.1
+flatbuffers==25.12.19
+fonttools==4.63.0
+gunicorn==23.0.0
+itsdangerous==2.2.0
+jax==0.7.1
+jaxlib==0.7.1
+Jinja2==3.1.6
+kiwisolver==1.5.0
+MarkupSafe==3.0.3
+matplotlib==3.11.1
+mediapipe==0.10.18
+ml_dtypes==0.5.4
+numpy==1.26.4
+opencv-contrib-python-headless==4.10.0.84
+opt_einsum==3.4.0
+packaging==26.3
+pillow==12.3.0
+protobuf==4.25.9
+pycparser==3.0
+PyJWT==2.10.1
+pyparsing==3.3.2
+python-dateutil==2.9.0.post0
+scipy==1.17.1
+sentencepiece==0.2.2
+six==1.17.0
+sounddevice==0.5.6
+Werkzeug==3.1.8

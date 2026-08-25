@@ -1,0 +1,13 @@
+# 智能证件照制作系统 - 开发与测试依赖（仅工具，不含运行时依赖）
+# 推荐安装顺序（得到与 Docker 完全一致的运行时环境）：
+#
+#     python -m venv .venv && source .venv/bin/activate
+#     pip install --no-deps -r requirements-lock.txt   # 运行时依赖（唯一 headless cv2）
+#     pip install -r requirements-dev.txt              # 本文件：测试工具
+#
+# 不要直接 `pip install -r requirements.txt` 后再装本文件，
+# 那样 mediapipe 会拉取 GUI 版 OpenCV，与 headless 版冲突。
+
+# 测试框架
+pytest==8.3.4
+pytest-cov==6.0.0

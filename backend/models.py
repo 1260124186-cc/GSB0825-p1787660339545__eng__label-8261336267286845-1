@@ -13,11 +13,14 @@ from config import get_config
 logger = logging.getLogger("models")
 cfg = get_config()
 
-DB_PATH = os.path.join(cfg.BASE_DIR, "users.db")
+DB_PATH = cfg.DB_PATH
 
 
 def get_db():
     """获取数据库连接"""
+    db_dir = os.path.dirname(DB_PATH)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
