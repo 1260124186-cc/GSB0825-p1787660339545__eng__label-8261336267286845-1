@@ -13,7 +13,7 @@ from config import get_config
 logger = logging.getLogger("models")
 cfg = get_config()
 
-DB_PATH = os.path.join(cfg.BASE_DIR, "users.db")
+DB_PATH = cfg.DB_PATH
 
 
 def get_db():

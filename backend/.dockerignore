@@ -1,0 +1,79 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+*.whl
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 测试和覆盖率
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.cover
+test_*.py
+*_test.py
+tests/
+
+# 开发依赖
+requirements-dev.txt
+
+# 本地环境变量
+.env
+.env.*
+!.env.example
+
+# 上传和输出文件（运行时生成）
+uploads/*
+!uploads/.gitkeep
+output/*
+!output/.gitkeep
+
+# 临时文件目录
+temp/*
+!temp/.gitkeep
+
+# 数据目录（数据库等运行时生成）
+data/*
+!data/.gitkeep
+
+# 数据库文件
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 文档
+*.md
+!README.md
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose*.yml

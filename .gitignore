@@ -35,6 +35,8 @@ docker-compose.override.yml
 # Backend
 backend/uploads/*
 backend/output/*
+backend/temp/*
+backend/data/*
 !backend/uploads/.gitkeep
 !backend/output/.gitkeep
 

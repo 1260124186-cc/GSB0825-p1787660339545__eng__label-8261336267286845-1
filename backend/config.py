@@ -12,10 +12,17 @@ class BaseConfig:
     # Flask
     SECRET_KEY = os.getenv("SECRET_KEY", "idphoto-default-secret-key")
 
-    # 文件存储
+    # 基础目录
     BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+    # 文件存储
     UPLOAD_DIR = os.getenv("UPLOAD_DIR", os.path.join(BASE_DIR, "uploads"))
     OUTPUT_DIR = os.getenv("OUTPUT_DIR", os.path.join(BASE_DIR, "output"))
+    TEMP_DIR = os.getenv("TEMP_DIR", os.path.join(BASE_DIR, "temp"))
+    DATA_DIR = os.getenv("DATA_DIR", os.path.join(BASE_DIR, "data"))
+
+    # 数据库
+    DB_PATH = os.getenv("DB_PATH", os.path.join(DATA_DIR, "users.db"))
 
     # 上传限制
     MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE", 10 * 1024 * 1024))  # 10MB
@@ -66,6 +73,13 @@ class BaseConfig:
     PASSWORD_MIN_LEN = 6
     PASSWORD_MAX_LEN = 50
 
+    def ensure_directories(self):
+        """确保所有必要目录存在"""
+        for dir_path in [self.UPLOAD_DIR, self.OUTPUT_DIR, self.TEMP_DIR,
+                         self.DATA_DIR, os.path.dirname(self.DB_PATH)]:
+            if dir_path:
+                os.makedirs(dir_path, exist_ok=True)
+
 
 class DevelopmentConfig(BaseConfig):
     """开发环境配置"""
@@ -100,4 +114,6 @@ config_map = {
 def get_config():
     """根据 APP_ENV 环境变量获取对应配置"""
     env = os.getenv("APP_ENV", "production").lower()
-    return config_map.get(env, ProductionConfig)()
+    config = config_map.get(env, ProductionConfig)()
+    config.ensure_directories()
+    return config

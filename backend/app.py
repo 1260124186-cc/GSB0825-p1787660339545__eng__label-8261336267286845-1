@@ -76,8 +76,8 @@ def cleanup_expired_sessions():
 
 
 def _cleanup_session_files(sid: str):
-    """清理指定会话的上传和导出文件"""
-    for directory in [cfg.UPLOAD_DIR, cfg.OUTPUT_DIR]:
+    """清理指定会话的上传、导出和临时暂存文件"""
+    for directory in [cfg.UPLOAD_DIR, cfg.OUTPUT_DIR, cfg.TEMP_DIR]:
         try:
             for fname in os.listdir(directory):
                 if fname.startswith(sid):
@@ -99,6 +99,34 @@ def _start_cleanup_timer():
 _start_cleanup_timer()
 
 
+def safe_remove_file(file_path: str) -> None:
+    """安全删除文件，忽略不存在或权限错误"""
+    if not file_path:
+        return
+    try:
+        if os.path.exists(file_path):
+            os.remove(file_path)
+            logger.debug("已删除临时文件: %s", file_path)
+    except OSError as e:
+        logger.warning("删除文件失败: %s, error: %s", file_path, e)
+
+
+def move_file_atomic(src: str, dst: str) -> bool:
+    """将文件从 src 原子性移动到 dst（跨文件系统时回退到复制+删除）"""
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True) if os.path.dirname(dst) else None
+        os.replace(src, dst)
+        return True
+    except OSError:
+        try:
+            import shutil
+            shutil.move(src, dst)
+            return True
+        except OSError as e:
+            logger.error("移动文件失败: %s -> %s, error: %s", src, dst, e)
+            return False
+
+
 def image_to_base64(image: np.ndarray) -> str:
     """将 OpenCV 图像编码为 base64 字符串"""
     try:
@@ -111,15 +139,50 @@ def image_to_base64(image: np.ndarray) -> str:
         raise RuntimeError(f"图像编码为 base64 失败: {e}")
 
 
+def _check_opencv():
+    """轻量检查 OpenCV 和 numpy 是否可用（不执行完整人像处理）"""
+    try:
+        import numpy as np
+        test_img = np.zeros((10, 10, 3), dtype=np.uint8)
+        test_img[:] = (255, 128, 64)
+        gray = cv2.cvtColor(test_img, cv2.COLOR_BGR2GRAY)
+        success, buf = cv2.imencode(".jpg", gray)
+        if not success or buf.size == 0:
+            return False, "cv2.imencode 失败"
+        return True, "ok"
+    except Exception as e:
+        return False, str(e)
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "智能证件照制作系统"})
+    """健康检查接口：验证服务和基础图片处理依赖是否正常"""
+    checks = {
+        "service": "ok",
+        "opencv": "pending",
+    }
+    overall_status = "ok"
+
+    cv_ok, cv_msg = _check_opencv()
+    if cv_ok:
+        checks["opencv"] = "ok"
+    else:
+        checks["opencv"] = f"error: {cv_msg}"
+        overall_status = "degraded"
+
+    status_code = 200 if overall_status == "ok" else 503
+    return jsonify({
+        "status": overall_status,
+        "service": "智能证件照制作系统",
+        "checks": checks,
+        "version": "1.0.0",
+    }), status_code
 
 
 @app.route("/api/register", methods=["POST"])
 def register():
     """用户注册"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "请提供用户名和密码"}), 400
     username = data.get("username", "")
@@ -133,7 +196,7 @@ def register():
 @app.route("/api/login", methods=["POST"])
 def login():
     """用户登录"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "请提供用户名和密码"}), 400
     username = data.get("username", "")
@@ -185,36 +248,51 @@ def upload_photo():
             logger.warning("会话数量已达上限: %d", cfg.MAX_SESSIONS)
             return jsonify({"error": "服务器繁忙，请稍后再试"}), 503
 
-    # 生成 session id
+    # 生成 session id，文件先写入临时目录暂存，校验通过后原子移入上传目录
     sid = str(uuid.uuid4())[:8]
-    save_path = os.path.join(cfg.UPLOAD_DIR, f"{sid}{ext}")
-    file.save(save_path)
-    logger.info("照片已保存: sid=%s, path=%s, size=%.1fKB", sid, save_path, file_size / 1024)
+    temp_name = f"{sid}_tmp_{uuid.uuid4().hex[:6]}{ext}"
+    temp_path = os.path.join(cfg.TEMP_DIR, temp_name)
+    final_path = os.path.join(cfg.UPLOAD_DIR, f"{sid}{ext}")
 
-    # 校验图片尺寸
-    img_check = cv2.imread(save_path)
-    if img_check is None:
-        logger.warning("cv2.imread 无法读取已保存的文件: %s", save_path)
-        os.remove(save_path)
-        return jsonify({"error": "无法解析图片内容，请确认文件未损坏后重试"}), 400
-
-    img_h, img_w = img_check.shape[:2]
-    if img_w < cfg.MIN_IMAGE_SIZE or img_h < cfg.MIN_IMAGE_SIZE:
-        logger.warning("图片尺寸过小: %dx%d (最小 %dpx)", img_w, img_h, cfg.MIN_IMAGE_SIZE)
-        os.remove(save_path)
-        return jsonify({"error": f"图片尺寸过小 ({img_w}×{img_h})，请上传宽高不小于 {cfg.MIN_IMAGE_SIZE}px 的图片"}), 400
-    if img_w > cfg.MAX_IMAGE_SIZE or img_h > cfg.MAX_IMAGE_SIZE:
-        logger.warning("图片尺寸过大: %dx%d (最大 %dpx)", img_w, img_h, cfg.MAX_IMAGE_SIZE)
-        os.remove(save_path)
-        return jsonify({"error": f"图片尺寸过大 ({img_w}×{img_h})，请上传宽高不超过 {cfg.MAX_IMAGE_SIZE}px 的图片"}), 400
-
-    # 加载并检测
+    session_created = False
+    moved_to_final = False
     try:
+        file.save(temp_path)
+        logger.info("照片暂存完成: sid=%s, size=%.1fKB", sid, file_size / 1024)
+
+        # 校验图片尺寸
+        img_check = cv2.imread(temp_path)
+        if img_check is None:
+            logger.warning("cv2.imread 无法读取暂存文件: sid=%s", sid)
+            safe_remove_file(temp_path)
+            return jsonify({"error": "无法解析图片内容，请确认文件未损坏后重试"}), 400
+
+        img_h, img_w = img_check.shape[:2]
+        if img_w < cfg.MIN_IMAGE_SIZE or img_h < cfg.MIN_IMAGE_SIZE:
+            logger.warning("图片尺寸过小: %dx%d (最小 %dpx)", img_w, img_h, cfg.MIN_IMAGE_SIZE)
+            safe_remove_file(temp_path)
+            return jsonify({"error": f"图片尺寸过小 ({img_w}×{img_h})，请上传宽高不小于 {cfg.MIN_IMAGE_SIZE}px 的图片"}), 400
+        if img_w > cfg.MAX_IMAGE_SIZE or img_h > cfg.MAX_IMAGE_SIZE:
+            logger.warning("图片尺寸过大: %dx%d (最大 %dpx)", img_w, img_h, cfg.MAX_IMAGE_SIZE)
+            safe_remove_file(temp_path)
+            return jsonify({"error": f"图片尺寸过大 ({img_w}×{img_h})，请上传宽高不超过 {cfg.MAX_IMAGE_SIZE}px 的图片"}), 400
+
+        # 加载并检测人脸（从临时目录读取）
         proc = get_processor(sid)
-        success = proc.load_image(save_path)
+        success = proc.load_image(temp_path)
         if not success:
-            logger.warning("无法加载图片: sid=%s, path=%s", sid, save_path)
+            logger.warning("无法加载图片: sid=%s", sid)
+            safe_remove_file(temp_path)
             return jsonify({"error": "无法加载图片，请确认文件为 JPG/PNG/BMP 格式后重试"}), 400
+
+        # 校验通过，将文件从临时目录原子移入上传目录
+        if not move_file_atomic(temp_path, final_path):
+            safe_remove_file(temp_path)
+            processors.pop(sid, None)
+            session_timestamps.pop(sid, None)
+            return jsonify({"error": "保存照片失败，请检查服务器存储空间后重试"}), 500
+        moved_to_final = True
+        logger.info("照片已转入上传目录: sid=%s", sid)
 
         result = {
             "session_id": sid,
@@ -232,27 +310,32 @@ def upload_photo():
         else:
             logger.info("上传成功: sid=%s, 未检测到人脸", sid)
 
-        # 持久化会话记录
         username = getattr(request, "current_user", "anonymous")
         create_session(
             sid=sid, username=username, filename=file.filename,
-            file_path=save_path, has_face=proc.has_face(),
+            file_path=final_path, has_face=proc.has_face(),
             confidence=result.get("confidence"),
             has_glasses=result.get("has_glasses", False),
         )
         add_history(sid, username, "upload", file.filename)
+        session_created = True
 
         return jsonify(result)
     except Exception as e:
-        logger.error("处理上传照片时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"处理上传照片时出错: {e}"}), 500
+        logger.error("上传/处理照片时出错: sid=%s, %s", sid, e, exc_info=True)
+        safe_remove_file(temp_path)
+        if moved_to_final and not session_created:
+            safe_remove_file(final_path)
+        processors.pop(sid, None)
+        session_timestamps.pop(sid, None)
+        return jsonify({"error": "上传照片时发生内部错误，请稍后重试"}), 500
 
 
 @app.route("/api/process", methods=["POST"])
 @login_required
 def process_photo():
     """执行单步处理操作"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or "session_id" not in data:
         logger.warning("处理请求缺少 session_id")
         return jsonify({"error": "缺少 session_id，请先上传照片获取会话标识"}), 400
@@ -332,14 +415,14 @@ def process_photo():
         logger.error("执行操作时出错: sid=%s, action=%s, %s", sid, action, e, exc_info=True)
         username = getattr(request, "current_user", "anonymous")
         add_history(sid, username, action, status="error")
-        return jsonify({"error": f"执行操作 '{action}' 时出错: {e}"}), 500
+        return jsonify({"error": f"执行操作 '{action}' 时发生内部错误，请稍后重试"}), 500
 
 
 @app.route("/api/export", methods=["POST"])
 @login_required
 def export_photo():
     """导出证件照"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or "session_id" not in data:
         logger.warning("导出请求缺少 session_id")
         return jsonify({"error": "缺少 session_id，请先上传照片获取会话标识"}), 400
@@ -361,28 +444,31 @@ def export_photo():
         logger.warning("导出时无照片: sid=%s", sid)
         return jsonify({"error": "没有可导出的照片，请先上传并处理照片"}), 400
 
+    out_path = None
     try:
         ext = ".png" if fmt == "png" else ".jpg"
         out_path = os.path.join(cfg.OUTPUT_DIR, f"{sid}_result{ext}")
         if not proc.save_result(out_path):
             logger.error("保存照片失败: sid=%s, path=%s", sid, out_path)
+            safe_remove_file(out_path)
             return jsonify({"error": "保存照片失败，请稍后重试或尝试更换导出格式"}), 500
 
-        logger.info("导出成功: sid=%s, format=%s, path=%s", sid, fmt, out_path)
+        logger.info("导出成功: sid=%s, format=%s", sid, fmt)
         username = getattr(request, "current_user", "anonymous")
         add_history(sid, username, "export", fmt)
         return send_file(out_path, as_attachment=True,
                          download_name=f"证件照{ext}")
     except Exception as e:
         logger.error("导出照片时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"导出照片时出错: {e}"}), 500
+        safe_remove_file(out_path)
+        return jsonify({"error": "导出照片时发生内部错误，请稍后重试"}), 500
 
 
 @app.route("/api/detect", methods=["POST"])
 @login_required
 def detect_face():
     """获取人脸检测可视化结果"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
     if not data or "session_id" not in data:
         logger.warning("人脸检测请求缺少 session_id")
         return jsonify({"error": "缺少 session_id，请先上传照片获取会话标识"}), 400
@@ -426,7 +512,7 @@ def detect_face():
         })
     except Exception as e:
         logger.error("人脸检测可视化时出错: sid=%s, %s", sid, e, exc_info=True)
-        return jsonify({"error": f"人脸检测可视化时出错: {e}"}), 500
+        return jsonify({"error": "人脸检测可视化时发生内部错误，请稍后重试"}), 500
 
 
 @app.route("/api/history", methods=["GET"])
