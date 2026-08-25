@@ -1,0 +1,10 @@
+# 智能证件照制作系统 - 开发与测试依赖
+# 包含运行全部依赖，额外提供测试与覆盖率工具。
+# 干净环境安装：pip install -r requirements-dev.txt
+
+# 先安装运行依赖（保持版本一致）
+-r requirements.txt
+
+# 测试框架与覆盖率
+pytest==8.3.4
+pytest-cov==6.0.0
